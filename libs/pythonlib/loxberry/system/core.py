@@ -281,6 +281,8 @@ def read_generaljson() -> "int | None":
             "Location": ms.get("Location", "") if ms.get("Location") is not None else "",
             "Latitude": ms.get("Latitude", "") if ms.get("Latitude") is not None else "",
             "Longitude": ms.get("Longitude", "") if ms.get("Longitude") is not None else "",
+            # basicauth (default) or token - see loxberry.auth
+            "Authmethod": "token" if str(ms.get("Authmethod") or "").lower() == "token" else "basicauth",
         }
     _state["miniservers"] = miniservers
     return 1

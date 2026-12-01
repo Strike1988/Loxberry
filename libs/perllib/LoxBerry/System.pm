@@ -601,6 +601,8 @@ sub read_generaljson
 		$miniservers{$msnr}{Location}  = $ms->{Location}  // '';
 		$miniservers{$msnr}{Latitude}  = $ms->{Latitude}  // '';
 		$miniservers{$msnr}{Longitude} = $ms->{Longitude} // '';
+		# basicauth (default) or token - see LoxBerry::Auth
+		$miniservers{$msnr}{Authmethod} = ( defined $ms->{Authmethod} and lc($ms->{Authmethod}) eq 'token' ) ? 'token' : 'basicauth';
 
 	}
 	return 1;

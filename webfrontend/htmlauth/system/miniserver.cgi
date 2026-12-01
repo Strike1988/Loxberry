@@ -262,6 +262,7 @@ sub form {
 		$ms{MSNAME} = $curms->{Name};
 		$ms{MSPREFERHTTPS} = is_enabled( $curms->{Preferhttps} ) ? "true" : "false";
 		$ms{MSPORTHTTPS} = $curms->{Porthttps};
+		$ms{MSAUTHTOKEN} = ( defined $curms->{Authmethod} and lc($curms->{Authmethod}) eq 'token' ) ? 1 : 0;
 		$ms{MSLOCATION}  = $curms->{Location}  // '';
 		$ms{MSLATITUDE}  = $curms->{Latitude}  // '';
 		$ms{MSLONGITUDE} = $curms->{Longitude} // '';
@@ -311,6 +312,8 @@ sub save {
 		$curms->{Cloudurlftpport} = param("miniservercloudurlftpport$msno");
 		$curms->{Preferhttps} = is_enabled( scalar param("miniserverpreferhttps$msno") ) ? "1" : "0" ;
 		$curms->{Porthttps} = defined param("miniserverporthttps$msno") ? param("miniserverporthttps$msno") : 443 ;
+		# basicauth (default) or token - read by LoxBerry::Auth and LoxBerry::IO (#1211)
+		$curms->{Authmethod} = ( defined param("miniserverauthmethod$msno") and param("miniserverauthmethod$msno") eq 'token' ) ? 'token' : 'basicauth';
 		$curms->{Name} = param("miniserverfoldername$msno");
 		$curms->{Location}  = param("mslocation$msno")  // $curms->{Location};
 		$curms->{Latitude}  = param("mslatitude$msno")  // $curms->{Latitude};

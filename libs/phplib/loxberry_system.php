@@ -763,6 +763,8 @@ public static function plugindb_changed_time()
 			@$miniservers[$msnr]['Location']  = isset($ms->Location)  ? $ms->Location  : '';
 			@$miniservers[$msnr]['Latitude']  = isset($ms->Latitude)  ? $ms->Latitude  : '';
 			@$miniservers[$msnr]['Longitude'] = isset($ms->Longitude) ? $ms->Longitude : '';
+			// basicauth (default) or token - see loxberry_auth.php
+			@$miniservers[$msnr]['Authmethod'] = ( isset($ms->Authmethod) && strtolower($ms->Authmethod) === 'token' ) ? 'token' : 'basicauth';
 
 		}
 	}

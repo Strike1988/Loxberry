@@ -23,7 +23,7 @@ our @EXPORT = qw (
 	
 );
 
-our $VERSION = "3.0.0.1";
+our $VERSION = "4.0.0.1";
 our $DEBUG = 0;
 our $mem_sendall = 0;
 our $mem_sendall_sec = 3600;
@@ -274,6 +274,43 @@ sub mshttp_get
 }
 
 #####################################################
+# Token authentication (#1211)
+# A Miniserver with Authmethod "token" in general.json is asked through
+# LoxBerry::Auth. Returns ($body, \%info) when the token path produced the
+# answer, or an empty list when the caller has to use Basic Auth - because the
+# Miniserver is not set to token, or because the token could not be used
+# (firmware too old, wrong password, missing right, revoked ...).
+# A command the Miniserver answered with an error (e.g. 404 for an unknown
+# input) and an unreachable Miniserver are NOT repeated with Basic Auth - the
+# password would not change that.
+#####################################################
+my %token_fallback_logged;
+
+sub _token_request
+{
+	my ($msnr, $command, $timeout) = @_;
+
+	my %ms = LoxBerry::System::get_miniservers();
+	return () if ( !$ms{$msnr} or !defined $ms{$msnr}{Authmethod} or $ms{$msnr}{Authmethod} ne 'token' );
+
+	require LoxBerry::Auth;
+	my ($body, $info) = LoxBerry::Auth::request($msnr, $command, timeout => $timeout);
+	return ($body, $info) if (! $info->{error});
+
+	my $errcode = defined $info->{errcode} ? $info->{errcode} : '';
+	if ( $errcode eq 'unreachable' or ( $errcode eq 'httperror' and defined $info->{code} ) ) {
+		print STDERR "mshttp (token): $command FAILED - $info->{message}\n" if ($DEBUG);
+		return ($body, $info);
+	}
+
+	# Once per process - a daemon calling every second must not flood its log
+	if (! $token_fallback_logged{$msnr}++) {
+		print STDERR "LoxBerry::IO: token authentication at Miniserver $msnr not possible ($errcode: $info->{message}) - using Basic Auth\n";
+	}
+	return ();
+}
+
+#####################################################
 # Miniserver REST Call
 # Param 1: Miniserver number
 # Param 2: Full URL without hostname (e.g. '/dev/sps/io/...'
@@ -291,22 +328,28 @@ sub mshttp_call
 		return (undef, 601, undef);
 	}
 	
-	my $FullURI = $ms{$msnr}{FullURI};
-	
-	my $url = $FullURI . $command;
-	my $ua = LWP::UserAgent->new;
-	$ua->timeout(1);
-	$ua->ssl_opts( SSL_verify_mode => 0, verify_hostname => 0 );
-	my $response = $ua->get($url);
-	# If the request completely fails
-	if ($response->is_error) {
-		print STDERR "mshttp_call: $url FAILED - Error " . $response->status_line . "\n" if ($DEBUG);
-		return (undef, $response->code, undef);
+	my $resp;
+	my ($tbody, $tinfo) = _token_request($msnr, $command, 1);
+	if ($tinfo) {
+		# LWP reports a connection that never happened as 500 - callers know that code
+		return (undef, defined $tinfo->{code} ? $tinfo->{code} : 500, undef) if ($tinfo->{error});
+		$resp = Encode::encode_utf8($tbody);
+	} else {
+		my $FullURI = $ms{$msnr}{FullURI};
+
+		my $url = $FullURI . $command;
+		my $ua = LWP::UserAgent->new;
+		$ua->timeout(1);
+		$ua->ssl_opts( SSL_verify_mode => 0, verify_hostname => 0 );
+		my $response = $ua->get($url);
+		# If the request completely fails
+		if ($response->is_error) {
+			print STDERR "mshttp_call: $command FAILED - Error " . $response->status_line . "\n" if ($DEBUG);
+			return (undef, $response->code, undef);
+		}
+
+		$resp = Encode::encode_utf8($response->content);
 	}
-	#require Data::Dumper;
-	# print STDERR Data::Dumper::Dumper ($response);
-	
-	my $resp = Encode::encode_utf8($response->content);
 		
 	$resp =~ /value\=\"(.*?)\"/;
 	my $value=$1;
@@ -351,24 +394,41 @@ sub mshttp_call2
 		return (undef, \%responseinfo);
 	}
 	
-	my $FullURI = $ms{$msnr}{FullURI};
-	
-	my $url = $FullURI . $command;
-	my $ua = LWP::UserAgent->new;
-	$ua->timeout($timeout);
-	$ua->ssl_opts( SSL_verify_mode => $ssl_verify_mode, verify_hostname => $ssl_verify_hostname );
-	my $response = $ua->get($url);
-	$responseinfo{code} = $response->code;
-	$responseinfo{status} = $response->status_line;
-	$responseinfo{error} = 1;
-	# If the request completely fails
-	if ($response->is_error) {
-		
-		print STDERR "mshttp_call2: $command FAILED - Error " . $response->code . ": " . $response->status_line . "\n" if ($DEBUG);
-		$responseinfo{message} = "$command FAILED - Error " . $response->code . ": " . $response->status_line;
-		return (undef, \%responseinfo);
+	my $content;
+	my ($tbody, $tinfo) = _token_request($msnr, $command, $timeout);
+	if ($tinfo) {
+		$responseinfo{code} = defined $tinfo->{code} ? $tinfo->{code} : 500;
+		$responseinfo{status} = defined $tinfo->{status} ? $tinfo->{status} : $tinfo->{message};
+		# error stays 1 on success as well - same as the Basic Auth path below
+		$responseinfo{error} = 1;
+		$responseinfo{authmethod} = 'token';
+		if ($tinfo->{error}) {
+			$responseinfo{message} = "$command FAILED - Error " . $responseinfo{code} . ": " . $responseinfo{status};
+			return (undef, \%responseinfo);
+		}
+		$content = $tbody;
+	} else {
+		my $FullURI = $ms{$msnr}{FullURI};
+
+		my $url = $FullURI . $command;
+		my $ua = LWP::UserAgent->new;
+		$ua->timeout($timeout);
+		$ua->ssl_opts( SSL_verify_mode => $ssl_verify_mode, verify_hostname => $ssl_verify_hostname );
+		my $response = $ua->get($url);
+		$responseinfo{code} = $response->code;
+		$responseinfo{status} = $response->status_line;
+		$responseinfo{error} = 1;
+		$responseinfo{authmethod} = 'basicauth';
+		# If the request completely fails
+		if ($response->is_error) {
+
+			print STDERR "mshttp_call2: $command FAILED - Error " . $response->code . ": " . $response->status_line . "\n" if ($DEBUG);
+			$responseinfo{message} = "$command FAILED - Error " . $response->code . ": " . $response->status_line;
+			return (undef, \%responseinfo);
+		}
+		$content = $response->decoded_content;
 	}
-	
+
 	$responseinfo{message} = "Request ok";
 	
 	# my $resp = Encode::encode_utf8($response->content);
@@ -378,7 +438,7 @@ sub mshttp_call2
 		if( !$filename ) {
 			require HTML::Entities;
 			print STDERR "mshttp_call2:Some lines of the response:\n";
-			print STDERR HTML::Entities::encode_entities( substr( $response->decoded_content, 0, 500 ), '<>&"') . " [...]\n";
+			print STDERR HTML::Entities::encode_entities( substr( $content, 0, 500 ), '<>&"') . " [...]\n";
 		}
 	}
 	
@@ -387,7 +447,7 @@ sub mshttp_call2
 		my $write_resp;
 		eval {
 			open my $fh, $filename;
-			print $fh $response->decoded_content;
+			print $fh $content;
 			close $fh;
 		};
 		if($@) {
@@ -399,7 +459,7 @@ sub mshttp_call2
 			
 	}
 	
-	return ($response->decoded_content, \%responseinfo);
+	return ($content, \%responseinfo);
 	
 }
 

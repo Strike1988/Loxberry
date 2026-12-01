@@ -190,6 +190,22 @@
 				</div>
 			</div>
 
+			<!-- Authentication method (#1211) -->
+			<div class="lb-form-row" id="miniserverauthmethodrow<TMPL_VAR MSNO>">
+				<div class="lb-form-label">
+					<label for="miniserverauthmethod<TMPL_VAR MSNO>"><TMPL_VAR MINISERVER.LABEL_AUTHMETHOD></label>
+				</div>
+				<div class="lb-form-field">
+					<select class="lb-select" data-role="none" id="miniserverauthmethod<TMPL_VAR MSNO>" name="miniserverauthmethod<TMPL_VAR MSNO>">
+						<option value="basicauth"<TMPL_UNLESS MSAUTHTOKEN> selected</TMPL_UNLESS>><TMPL_VAR MINISERVER.AUTHMETHOD_BASICAUTH></option>
+						<option value="token"<TMPL_IF MSAUTHTOKEN> selected</TMPL_IF>><TMPL_VAR MINISERVER.AUTHMETHOD_TOKEN></option>
+					</select>
+				</div>
+				<div class="lb-form-help hint">
+					<TMPL_VAR MINISERVER.HINT_AUTHMETHOD>
+				</div>
+			</div>
+
 			<!-- Location / Geocoordinates -->
 			<div class="lb-form-row">
 				<div class="lb-form-label">
