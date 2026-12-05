@@ -54,18 +54,34 @@ def _ms(msnr):
 # missing right, revoked ...). A command the Miniserver answered with an error
 # (e.g. 404 for an unknown input) and an unreachable Miniserver are NOT
 # repeated with Basic Auth - the password would not change that.
+#
+# The file system (/dev/fslist, /dev/fsget ...) and the statistics (/stats)
+# go through Basic Auth right away: the token (rights APP + SYSWS) is refused
+# there - 403 for /dev/fs*, 401 for /stats - measured on a Gen 1 with
+# 17.3.11.23. A 401 would even make loxberry.auth fetch a new token on every
+# call. A 403 on any other command is tried once more with Basic Auth, too.
 _token_fallback_logged = set()
+_TOKEN_EXCLUDED = re.compile(r"^/?(?:j?dev/fs|stats(?:[/?]|$))", re.IGNORECASE)
 
 
 def _token_request(msnr, command, timeout):
     ms = _ms(msnr)
     if ms is None or ms.get("Authmethod") != "token":
         return None
+    if _TOKEN_EXCLUDED.match(command):
+        return None
     from . import auth as _auth
     body, info = _auth.request(msnr, command, timeout=timeout)
     if not info.get("error"):
         return (body, info)
     errcode = info.get("errcode") or ""
+    if errcode == "httperror" and info.get("code") == 403:
+        key = "%s/403" % msnr
+        if key not in _token_fallback_logged:
+            _token_fallback_logged.add(key)
+            sys.stderr.write("loxberry.io: %s is not allowed with the token at Miniserver %s "
+                             "(403) - using Basic Auth\n" % (command, msnr))
+        return None
     if errcode == "unreachable" or (errcode == "httperror" and info.get("code") is not None):
         return (body, info)
     if str(msnr) not in _token_fallback_logged:

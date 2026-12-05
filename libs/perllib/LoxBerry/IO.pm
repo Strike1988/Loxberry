@@ -283,8 +283,15 @@ sub mshttp_get
 # A command the Miniserver answered with an error (e.g. 404 for an unknown
 # input) and an unreachable Miniserver are NOT repeated with Basic Auth - the
 # password would not change that.
+#
+# The file system (/dev/fslist, /dev/fsget ...) and the statistics (/stats)
+# go through Basic Auth right away: the token (rights APP + SYSWS) is refused
+# there - 403 for /dev/fs*, 401 for /stats - measured on a Gen 1 with
+# 17.3.11.23. A 401 would even make LoxBerry::Auth fetch a new token on every
+# call. A 403 on any other command is tried once more with Basic Auth, too.
 #####################################################
 my %token_fallback_logged;
+our $TOKEN_EXCLUDED = qr{^/?(?:j?dev/fs|stats(?:[/?]|$))}i;
 
 sub _token_request
 {
@@ -292,12 +299,19 @@ sub _token_request
 
 	my %ms = LoxBerry::System::get_miniservers();
 	return () if ( !$ms{$msnr} or !defined $ms{$msnr}{Authmethod} or $ms{$msnr}{Authmethod} ne 'token' );
+	return () if ( $command =~ $TOKEN_EXCLUDED );
 
 	require LoxBerry::Auth;
 	my ($body, $info) = LoxBerry::Auth::request($msnr, $command, timeout => $timeout);
 	return ($body, $info) if (! $info->{error});
 
 	my $errcode = defined $info->{errcode} ? $info->{errcode} : '';
+	if ( $errcode eq 'httperror' and defined $info->{code} and $info->{code} == 403 ) {
+		if (! $token_fallback_logged{"$msnr/403"}++) {
+			print STDERR "LoxBerry::IO: $command is not allowed with the token at Miniserver $msnr (403) - using Basic Auth\n";
+		}
+		return ();
+	}
 	if ( $errcode eq 'unreachable' or ( $errcode eq 'httperror' and defined $info->{code} ) ) {
 		print STDERR "mshttp (token): $command FAILED - $info->{message}\n" if ($DEBUG);
 		return ($body, $info);

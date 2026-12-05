@@ -75,6 +75,8 @@ class FakeMS:
                 return (None, None, "Connection refused")
             if self.cmd == "404":
                 return (404, "<html>404</html>", "404 Not Found")
+            if self.cmd == "403":
+                return (403, "<html>403</html>", "403 Forbidden")
             return (200, '<LL control="dev/sps/io/VI1/42" value="42" Code="200"/>', "200 OK")
         return (404, "not found", "404 Not Found")
 
@@ -156,6 +158,29 @@ class IoTokenTest(unittest.TestCase):
         self.assertEqual(len(self.lwp), 2)
         self.assertEqual(err.getvalue().count("using Basic Auth"), 1)
         self.assertIn("badcredentials", err.getvalue())
+
+    def test_filesystem_and_stats_use_basicauth(self):
+        for cmd in ("/dev/fslist/prog", "/dev/fsget/log/def.log", "dev/fslist/log",
+                    "/jdev/fslist/prog", "/stats", "/stats/", "/stats/abc.201301.xml"):
+            self.ms.calls.clear()
+            self.lwp.clear()
+            io.mshttp_call(2, cmd)
+            self.assertEqual(self.ms.calls, [], cmd)
+            self.assertEqual(len(self.lwp), 1, cmd)
+        self.lwp.clear()
+        io.mshttp_call(2, "/dev/sps/io/statsVI/1")
+        self.assertEqual(self.lwp, [], "statsVI bleibt beim Token")
+
+    def test_403_falls_back(self):
+        self.ms.cmd = "403"
+        err = _stdio.StringIO()
+        with redirect_stderr(err):
+            v, c, _ = io.mshttp_call(2, "/dev/sps/io/VI1/7")
+            body, info = io.mshttp_call2(2, "/dev/sps/io/VI1/7")
+        self.assertEqual(v, "7")
+        self.assertEqual(info["authmethod"], "basicauth")
+        self.assertEqual(len(self.lwp), 2)
+        self.assertEqual(err.getvalue().count("not allowed with the token"), 1)
 
 
 if __name__ == "__main__":

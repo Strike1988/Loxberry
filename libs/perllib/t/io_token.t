@@ -77,6 +77,7 @@ $LoxBerry::Auth::transport = sub {
 	if ($url =~ m{/dev/sps/io/}) {
 		return (undef, undef, 'Connection refused') if ($b{cmd} eq 'unreachable');
 		return (404, '<html>404</html>', '404 Not Found') if ($b{cmd} eq '404');
+		return (403, '<html>403</html>', '403 Forbidden') if ($b{cmd} eq '403');
 		return (200, '<?xml version="1.0" encoding="utf-8"?><LL control="dev/sps/io/VI1/42" value="42" Code="200"/>', '200 OK');
 	}
 	return (404, 'not found', '404 Not Found');
@@ -159,5 +160,36 @@ is( scalar @lwpcalls, 2, 'Rückfall: beide Aufrufe über Basic Auth' );
 my @lines = ( $stderr =~ /using Basic Auth/g );
 is( scalar @lines, 1, 'Rückfall wird nur einmal je Prozess gemeldet' );
 like( $stderr, qr/badcredentials/, 'Meldung nennt den Grund' );
+
+# --- Dateisystem und Statistik: gleich Basic Auth (Token wird dort abgelehnt) -
+$b{gettoken} = 'ok';
+$b{cmd} = 'ok';
+unlink $LoxBerry::Auth::store_file;
+LoxBerry::Auth::_cache_clear();
+foreach my $cmd ( '/dev/fslist/prog', '/dev/fsget/log/def.log', 'dev/fslist/log', '/jdev/fslist/prog', '/stats', '/stats/', '/stats/abc.201301.xml' ) {
+	@authcalls = (); @lwpcalls = ();
+	mshttp_call(2, $cmd);
+	is( scalar @authcalls, 0, "$cmd: LoxBerry::Auth wird nicht gefragt" );
+	is( scalar @lwpcalls,  1, "$cmd: über Basic Auth" );
+}
+@authcalls = (); @lwpcalls = ();
+mshttp_call(2, '/dev/sps/io/statsVI/1');
+is( scalar @lwpcalls, 0, 'ähnlicher Name (statsVI) bleibt beim Token' );
+
+# --- 403 vom Befehl: Rückfall auf Basic Auth, einmal gemeldet ---------------
+$b{cmd} = '403';
+@lwpcalls = ();
+$stderr = '';
+{
+	local *STDERR;
+	open( STDERR, '>', \$stderr ) or die;
+	($v, $c) = mshttp_call(2, '/dev/sps/io/VI1/7');
+	($body, $info) = mshttp_call2(2, '/dev/sps/io/VI1/7');
+}
+is( $v, '7', '403: Wert über Basic Auth' );
+is( scalar @lwpcalls, 2, '403: beide Aufrufe über Basic Auth' );
+is( $info->{authmethod}, 'basicauth', '403: mshttp_call2 über Basic Auth' );
+@lines = ( $stderr =~ /not allowed with the token/g );
+is( scalar @lines, 1, '403: nur einmal je Prozess gemeldet' );
 
 done_testing();

@@ -237,12 +237,20 @@ function msudp_send_mem($msnr, $udpport, $prefix, $params)
 // (firmware too old, wrong password, missing right, revoked ...).
 // A command the Miniserver answered with an error (e.g. 404 for an unknown
 // input) and an unreachable Miniserver are NOT repeated with Basic Auth.
+// The file system (/dev/fslist, /dev/fsget ...) and the statistics (/stats)
+// go through Basic Auth right away: the token (rights APP + SYSWS) is refused
+// there - 403 for /dev/fs*, 401 for /stats - measured on a Gen 1 with
+// 17.3.11.23. A 401 would even make LBAuth fetch a new token on every call.
+// A 403 on any other command is tried once more with Basic Auth, too.
 function _token_request($msnr, $command, $timeout)
 {
 	static $fallback_logged = array();
 
 	$ms = LBSystem::get_miniservers();
 	if (!isset($ms[$msnr]['Authmethod']) || $ms[$msnr]['Authmethod'] !== 'token') {
+		return null;
+	}
+	if (preg_match('#^/?(?:j?dev/fs|stats(?:[/?]|$))#i', $command)) {
 		return null;
 	}
 
@@ -253,6 +261,13 @@ function _token_request($msnr, $command, $timeout)
 	}
 
 	$errcode = isset($info['errcode']) ? $info['errcode'] : '';
+	if ($errcode === 'httperror' && isset($info['code']) && $info['code'] == 403) {
+		if (empty($fallback_logged["$msnr/403"])) {
+			$fallback_logged["$msnr/403"] = true;
+			error_log("loxberry_io: $command is not allowed with the token at Miniserver $msnr (403) - using Basic Auth");
+		}
+		return null;
+	}
 	if ($errcode === 'unreachable' || ($errcode === 'httperror' && $info['code'] !== null)) {
 		return array($body, $info);
 	}
